@@ -1,4 +1,5 @@
 const SPREADSHEET_ID = '1E-ZAwlOBgbedVmLFOiUI3Xg-BGxsmxFmbPVhwvXgmmw';
+const ADMIN_PIN = '2026';
 
 const SHEET_SCHEMAS = {
   Master_Config: ['Key', 'Value'],
@@ -26,7 +27,18 @@ function getInitialData() {
   };
 }
 
-function saveOrder(order) {
+function verifyAdminPin(adminPin) {
+  return String(adminPin || '') === ADMIN_PIN;
+}
+
+function requireAdmin_(adminPin) {
+  if (!verifyAdminPin(adminPin)) {
+    throw new Error('Akses ditolak. Masukkan PIN admin yang valid.');
+  }
+}
+
+function saveOrder(order, adminPin) {
+  requireAdmin_(adminPin);
   return appendRecord_('Orders_Queue', order, {
     Order_No: 'Order_No',
     Customer: 'Customer',
@@ -39,7 +51,8 @@ function saveOrder(order) {
   }, ['Order_No', 'Customer', 'Product', 'Quantity', 'Due_Date']);
 }
 
-function saveBOM(bom) {
+function saveBOM(bom, adminPin) {
+  requireAdmin_(adminPin);
   return appendRecord_('BOM_Catalog', bom, {
     SKU: 'SKU',
     Product: 'Product',
@@ -51,7 +64,8 @@ function saveBOM(bom) {
   }, ['SKU', 'Product', 'Material', 'Quantity', 'Unit', 'Unit_Cost']);
 }
 
-function logMachineActivity(activity) {
+function logMachineActivity(activity, adminPin) {
+  requireAdmin_(adminPin);
   return appendRecord_('Machine_Log', activity, {
     Machine: 'Machine',
     Activity: 'Activity',
@@ -62,7 +76,8 @@ function logMachineActivity(activity) {
   }, ['Machine', 'Activity', 'Operator', 'Duration_Minutes', 'Status']);
 }
 
-function updateInventoryStock(item) {
+function updateInventoryStock(item, adminPin) {
+  requireAdmin_(adminPin);
   const required = ['SKU', 'Item', 'Stock'];
   validatePayload_(item, required, 'Inventory');
   const lock = LockService.getScriptLock();
@@ -112,7 +127,8 @@ function updateInventoryStock(item) {
   }
 }
 
-function saveContentItem(item) {
+function saveContentItem(item, adminPin) {
+  requireAdmin_(adminPin);
   return appendRecord_('Content_Pipeline', item, {
     Title: 'Title',
     Channel: 'Channel',
