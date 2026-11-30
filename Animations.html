@@ -1,0 +1,103 @@
+<script>
+  function animatePageEntry() {
+    if (!window.anime) return;
+    window.anime({
+      targets: '#app > *, #app [data-animate]',
+      opacity: [0, 1],
+      translateY: [12, 0],
+      delay: window.anime.stagger(45),
+      duration: 420,
+      easing: 'easeOutCubic'
+    });
+    document.querySelectorAll('#app [data-count]').forEach(node => {
+      const target = Number(node.dataset.count);
+      if (!Number.isFinite(target)) return;
+      const decimals = Number(node.dataset.decimals || 0);
+      const counter = { value: 0 };
+      window.anime({
+        targets: counter,
+        value: target,
+        round: decimals ? 10 : 1,
+        duration: 850,
+        easing: 'easeOutExpo',
+        update: () => { node.textContent = counter.value.toFixed(decimals) + (node.dataset.suffix || ''); }
+      });
+    });
+  }
+
+  function startPrinterViewport(canvasId, status) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas || !window.THREE) return;
+    if (canvas._printerAnimation) cancelAnimationFrame(canvas._printerAnimation);
+    const width = canvas.clientWidth || 640;
+    const height = canvas.clientHeight || 300;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(document.documentElement.classList.contains('dark') ? 0x18181b : 0xf4f4f5);
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
+    camera.position.set(5.5, 4.2, 6);
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(width, height, false);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+    const light = new THREE.DirectionalLight(0xffffff, 1.15);
+    light.position.set(4, 8, 6);
+    scene.add(light);
+
+    const indicatorColor = status === 'Maintenance Due' ? 0x52525b : status === 'Printing' ? 0x18181b : 0xa1a1aa;
+    const frameMaterial = new THREE.MeshStandardMaterial({ color: 0x71717a, metalness: 0.45, roughness: 0.42, wireframe: true });
+    const solidMaterial = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.25, roughness: 0.6 });
+    const indicatorMaterial = new THREE.MeshStandardMaterial({ color: indicatorColor, emissive: indicatorColor, emissiveIntensity: 0.3 });
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(4, 3.4, 3.3), frameMaterial);
+    frame.position.y = 1.7;
+    scene.add(frame);
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.12, 2.4), solidMaterial);
+    bed.position.set(0, 0.75, 0);
+    scene.add(bed);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.35, 0.45), indicatorMaterial);
+    head.position.set(-0.75, 2.55, 0);
+    scene.add(head);
+    const nozzle = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.35, 4), solidMaterial);
+    nozzle.rotation.x = Math.PI;
+    nozzle.position.set(-0.75, 2.2, 0);
+    scene.add(nozzle);
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(2.7, 2.6, 2.5)),
+      new THREE.LineBasicMaterial({ color: 0x52525b, transparent: true, opacity: 0.65 })
+    );
+    edges.position.set(0, 2, 0);
+    scene.add(edges);
+
+    let theta = Math.atan2(camera.position.x, camera.position.z);
+    let phi = Math.acos(camera.position.y / camera.position.length());
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    canvas.onpointerdown = event => { dragging = true; lastX = event.clientX; lastY = event.clientY; canvas.setPointerCapture(event.pointerId); };
+    canvas.onpointerup = () => { dragging = false; };
+    canvas.onpointermove = event => {
+      if (!dragging) return;
+      theta -= (event.clientX - lastX) * 0.008;
+      phi = Math.max(0.25, Math.min(1.45, phi + (event.clientY - lastY) * 0.008));
+      lastX = event.clientX; lastY = event.clientY;
+    };
+    canvas.onwheel = event => {
+      camera.position.multiplyScalar(event.deltaY > 0 ? 1.06 : 0.94);
+      camera.position.clampLength(4.5, 12);
+    };
+    const start = performance.now();
+    const renderFrame = now => {
+      const radius = camera.position.length();
+      camera.position.set(radius * Math.sin(phi) * Math.sin(theta), radius * Math.cos(phi), radius * Math.sin(phi) * Math.cos(theta));
+      camera.lookAt(0, 1.65, 0);
+      if (status === 'Printing') {
+        head.position.x = Math.sin((now - start) / 850) * 0.85;
+        head.position.z = Math.cos((now - start) / 1150) * 0.42;
+        nozzle.position.x = head.position.x;
+        nozzle.position.z = head.position.z;
+      }
+      renderer.render(scene, camera);
+      canvas._printerAnimation = requestAnimationFrame(renderFrame);
+    };
+    renderFrame(performance.now());
+  }
+</script>

@@ -22,6 +22,9 @@
     $('#adminControl').addEventListener('click', onAdminControlClick);
     $('#closeAdminModal').addEventListener('click', closeAdminModal);
     $('#adminPinForm').addEventListener('submit', onAdminPinSubmit);
+    $('#closeRecordModal').addEventListener('click', closeRecordModal);
+    $('#cancelRecordEdit').addEventListener('click', closeRecordModal);
+    $('#recordEditorForm').addEventListener('submit', onRecordEditSubmit);
     try {
       STATE.adminPin = sessionStorage.getItem('pabrikin-admin-pin') || '';
     } catch (error) {
@@ -180,7 +183,10 @@
         loadInitialData();
       })
       .withFailureHandler(handleFailure);
-    if (payload === undefined) runner[method](undefined, STATE.adminPin);
+    if (method === 'deleteRecord') runner[method](payload.collection, payload.id, STATE.adminPin);
+    else if (method === 'updateRecord') runner[method](payload.collection, payload.id, payload.updates, STATE.adminPin);
+    else if (method === 'advanceProductionStatus') runner[method](payload.id, payload.nextStatus, STATE.adminPin);
+    else if (payload === undefined) runner[method](undefined, STATE.adminPin);
     else runner[method](payload, STATE.adminPin);
   }
 
@@ -216,6 +222,8 @@
     $('#app').innerHTML = renderers[STATE.page]();
     bindForms();
     icons();
+    animatePageEntry();
+    if (STATE.page === 'om') initOperationsViewport();
   }
 
   function pageHeading(eyebrow, title, description, action) {
@@ -223,18 +231,21 @@
   }
 
   function metric(label, value, note, icon) {
-    return `<div class="card metric-card p-5"><div class="flex items-start justify-between"><div><p class="text-xs font-semibold text-zinc-500">${label}</p><p class="mt-3 font-display text-3xl font-bold text-zinc-900 dark:text-zinc-100">${value}</p><p class="mt-1 text-[11px] text-zinc-400">${note}</p></div><span class="rounded-lg bg-zinc-100 p-2.5 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"><i data-lucide="${icon}" class="h-4 w-4"></i></span></div></div>`;
+    const match = String(value).match(/^(-?\d+(?:\.\d+)?)(.*)$/);
+    const countAttr = match ? `data-count="${match[1]}" data-decimals="${(match[1].split('.')[1] || '').length}" data-suffix="${esc(match[2])}"` : '';
+    const warning = String(note).includes('Peringatan');
+    return `<div class="card metric-card p-5 ${warning ? 'border-zinc-500' : ''}" data-animate><div class="flex items-start justify-between"><div><p class="text-xs font-semibold text-zinc-500">${label}</p><p class="mt-3 font-display text-3xl font-bold text-zinc-900 dark:text-zinc-100" ${countAttr}>${esc(value)}</p><p class="mt-1 text-[11px] ${warning ? 'font-bold text-zinc-800 dark:text-zinc-100' : 'text-zinc-400'}">${note}</p></div><span class="rounded-lg bg-zinc-100 p-2.5 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"><i data-lucide="${icon}" class="h-4 w-4"></i></span></div></div>`;
   }
 
   function renderCommand() {
     const d = STATE.data;
-    const openOrders = d.orders.filter(row => !['done', 'completed', 'complete'].includes(String(row.Status).toLowerCase()));
+    const openOrders = d.orders.filter(row => !['done', 'completed', 'complete', 'handover ke warepack'].includes(String(row.Status).toLowerCase()));
     const lowStock = d.inventory.filter(row => Number(row.Stock || 0) <= Number(row.Min_Stock || 0));
     const activeContent = d.contentPipeline.filter(row => !['published', 'done', 'completed'].includes(String(row.Status).toLowerCase()));
     return `${pageHeading('Operations overview', 'Command Center', 'Ringkasan aktivitas produksi dan prioritas operasional hari ini.', '<button class="btn-primary" data-refresh><i data-lucide="refresh-cw"></i>Refresh data</button>')}
       <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">${metric('Open production orders', openOrders.length, 'Order menunggu penyelesaian', 'clipboard-list')}${metric('BOM catalog', d.boms.length, 'Produk terdaftar', 'flask-conical')}${metric('Low stock alerts', lowStock.length, 'Item pada atau di bawah minimum', 'triangle-alert')}${metric('Content in pipeline', activeContent.length, 'Konten belum dipublikasikan', 'clapperboard')}</div>
       <div class="mt-6 grid gap-5 xl:grid-cols-[1.4fr_1fr]">
-        <section class="card overflow-hidden"><div class="flex items-center justify-between border-b border-zinc-100 px-5 py-4"><div><h2 class="font-display text-base font-bold text-zinc-800">Production queue</h2><p class="mt-1 text-xs text-zinc-400">Order operasional terbaru</p></div><button class="text-xs font-bold text-zinc-700 hover:text-zinc-950 dark:hover:text-zinc-100" data-goto="om">Lihat O&M →</button></div>${table(['Order','Customer','Product','Due date','Status'], openOrders.slice(0, 6).map(row => [row.Order_No, row.Customer, row.Product, formatDate(row.Due_Date), badge(row.Status || 'Queued')]), 'Belum ada order dalam antrean.')}</section>
+        <section class="card overflow-hidden"><div class="flex items-center justify-between border-b border-zinc-100 px-5 py-4"><div><h2 class="font-display text-base font-bold text-zinc-800">Production queue</h2><p class="mt-1 text-xs text-zinc-400">Order operasional terbaru</p></div><button class="text-xs font-bold text-zinc-700 hover:text-zinc-950 dark:hover:text-zinc-100" data-goto="om">Lihat O&M →</button></div>${table(['Order','Customer','Product','Due date','Status'], openOrders.slice(0, 6).map(row => [row.Order_No, row.Customer, row.Product, formatDate(row.Due_Date), badge(row.Status || 'Queued')]), 'Belum ada order dalam antrean.', 'ordersQueue', openOrders.slice(0, 6))}</section>
         <section class="card overflow-hidden"><div class="border-b border-zinc-100 px-5 py-4"><h2 class="font-display text-base font-bold text-zinc-800">Attention needed</h2><p class="mt-1 text-xs text-zinc-400">Item yang perlu ditindaklanjuti</p></div><div class="divide-y divide-zinc-100">${lowStock.slice(0, 4).map(row => `<div class="flex items-center justify-between px-5 py-3"><div><p class="text-sm font-semibold text-zinc-700">${esc(row.Item)}</p><p class="text-xs text-zinc-400">${esc(row.SKU)} · min. ${esc(row.Min_Stock || 0)} ${esc(row.Unit || '')}</p></div><span class="rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-bold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">${esc(row.Stock || 0)} left</span></div>`).join('') || '<p class="px-5 py-7 text-center text-sm text-zinc-400">Semua stok berada di atas batas minimum.</p>'}</div></section>
       </div>
       <section class="mt-5 grid gap-4 sm:grid-cols-3">${quickLink('R&D', 'Kelola HPP dan BOM produk', 'flask-conical', 'rnd')}${quickLink('WarePack', 'Perbarui stok dan kitting', 'boxes', 'warepack')}${quickLink('Shooting', 'Atur konten dan status NDA', 'clapperboard', 'shooting')}</section>`;
@@ -248,20 +259,40 @@
     return `${pageHeading('Research & development', 'HPP & Custom', 'Bangun katalog Bill of Materials dan pantau estimasi biaya material.') }
       <div class="grid gap-5 ${STATE.adminPin ? 'xl:grid-cols-[.8fr_1.2fr]' : ''}">
         ${form}
-        <section class="card overflow-hidden"><div class="border-b border-zinc-100 px-5 py-4"><h2 class="font-display text-base font-bold">BOM catalog</h2><p class="mt-1 text-xs text-zinc-400">${STATE.data.boms.length} komponen tercatat</p></div>${table(['SKU','Product','Material','Qty','Unit cost'], STATE.data.boms.slice().reverse().slice(0, 20).map(row => [row.SKU,row.Product,row.Material,`${row.Quantity || 0} ${row.Unit || ''}`,currency(row.Unit_Cost)]), 'Belum ada komponen BOM.')}</section>
+        <section class="card overflow-hidden"><div class="border-b border-zinc-100 px-5 py-4"><h2 class="font-display text-base font-bold">BOM catalog</h2><p class="mt-1 text-xs text-zinc-400">${STATE.data.boms.length} komponen tercatat</p></div>${table(['SKU','Product','Material','Qty','Unit cost'], STATE.data.boms.slice().reverse().slice(0, 20).map(row => [row.SKU,row.Product,row.Material,`${row.Quantity || 0} ${row.Unit || ''}`,currency(row.Unit_Cost)]), 'Belum ada komponen BOM.', 'bomCatalog', STATE.data.boms.slice().reverse().slice(0, 20))}</section>
       </div>`;
   }
 
   function renderOm() {
     const orders = STATE.data.orders.slice().reverse();
     const logs = STATE.data.machineLogs.slice().reverse();
-    const forms = STATE.adminPin ? `<form id="orderForm" class="card p-5 sm:p-6"><div class="mb-5"><h2 class="font-display text-lg font-bold">Masukkan production order</h2><p class="mt-1 text-xs text-zinc-400">Tambahkan order ke print queue.</p></div><div class="grid gap-4 sm:grid-cols-2">${field('Nomor order','Order_No','text','PO-2025-001',true)}${field('Customer','Customer','text','Nama customer',true)}${field('Produk','Product','text','Nama produk',true)}${field('Kuantitas','Quantity','number','1',true)}${field('Due date','Due_Date','date','',true)}${selectField('Prioritas','Priority',['Normal','High','Urgent'])}<div class="sm:col-span-2">${field('Catatan','Notes','text','Opsional')}</div></div><button class="btn-primary mt-5 w-full" type="submit"><i data-lucide="list-plus"></i>Tambahkan ke queue</button></form>
-        <form id="machineForm" class="card p-5 sm:p-6"><div class="mb-5"><h2 class="font-display text-lg font-bold">Machine log / PM</h2><p class="mt-1 text-xs text-zinc-400">Catat aktivitas produksi atau preventive maintenance.</p></div><div class="grid gap-4 sm:grid-cols-2">${field('Mesin','Machine','text','Contoh: Printer A',true)}${selectField('Aktivitas','Activity',['Preventive Maintenance','Production Run','Repair','Cleaning','Inspection'])}${field('Operator','Operator','text','Nama operator',true)}${field('Durasi (menit)','Duration_Minutes','number','0',true)}${selectField('Status','Status',['Completed','In Progress','Needs Attention'])}<div class="sm:col-span-2">${field('Catatan','Notes','text','Temuan / tindakan')}</div></div><button class="btn-primary mt-5 w-full" type="submit"><i data-lucide="wrench"></i>Simpan machine log</button></form>` : '';
-    return `${pageHeading('Operations & maintenance', 'Print Queue & PM', 'Kelola antrean order produksi serta catatan aktivitas dan preventive maintenance.') }
-      <div class="grid gap-5 xl:grid-cols-2">
-        ${forms}
+    const finished = STATE.data.orders.filter(row => row.Status === 'Handover ke WarePack' || row.Status === 'Completed');
+    const printedWeight = finished.reduce((sum, row) => sum + Number(row.Print_Weight_G || Number(row.Success_Weight_G || 0) + Number(row.Waste_Weight_G || 0)), 0);
+    const successWeight = finished.reduce((sum, row) => sum + Number(row.Success_Weight_G || 0), 0);
+    const wasteWeight = finished.reduce((sum, row) => sum + Number(row.Waste_Weight_G || 0), 0);
+    const printRate = printedWeight ? successWeight / printedWeight * 100 : 0;
+    const wasteRate = printedWeight ? wasteWeight / printedWeight * 100 : 0;
+    const onTimeJobs = finished.filter(row => row.Completed_At && row.Due_Date);
+    const onTimeRate = onTimeJobs.length ? onTimeJobs.filter(row => new Date(row.Completed_At).toISOString().slice(0, 10) <= String(row.Due_Date).slice(0, 10)).length / onTimeJobs.length * 100 : 0;
+    const totalRh = STATE.data.machineLogs.reduce((sum, row) => sum + Number(row.Running_Hours || 0), 0);
+    const rhSincePm = getRunningHoursSincePm();
+    const machineStatus = rhSincePm >= 100 ? 'Maintenance Due' : orders.some(row => row.Status === 'Print') ? 'Printing' : 'Idle';
+    const forms = STATE.adminPin ? `<form id="orderForm" class="card p-5 sm:p-6" data-animate><div class="mb-5"><h2 class="font-display text-lg font-bold">Production order & batch</h2><p class="mt-1 text-xs text-zinc-400">Catat job, material, warna, dan deadline cetak.</p></div><div class="grid gap-4 sm:grid-cols-2">${field('Nomor order','Order_No','text','PO-2026-001',true)}${field('Customer','Customer','text','Nama customer',true)}${field('Produk','Product','text','Nama produk',true)}${field('Kuantitas','Quantity','number','1',true)}${field('Due date','Due_Date','date','',true)}${selectField('Prioritas','Priority',['Normal','High','Urgent'])}${field('Material','Material','text','PLA / PETG',true)}${field('Warna','Color','text','Matte Black',true)}${field('Mesin','Machine','text','Printer A')}${field('Total berat cetak (g)','Print_Weight_G','number','0')}${field('Berat sukses (g)','Success_Weight_G','number','0')}${field('Berat waste/reject (g)','Waste_Weight_G','number','0')}<div class="sm:col-span-2">${field('Catatan','Notes','text','Batch printing / instruksi')}</div></div><input type="hidden" name="QC_Support_Brim" value="false"><input type="hidden" name="QC_Stringing" value="false"><input type="hidden" name="QC_Sub_Assembly" value="false"><input type="hidden" name="QC_Physical" value="false"><button class="btn-primary mt-5 w-full" type="submit"><i data-lucide="list-plus"></i>Tambahkan ke batch queue</button></form>
+        <form id="machineForm" class="card p-5 sm:p-6" data-animate><div class="mb-5"><h2 class="font-display text-lg font-bold">Machine & PM log</h2><p class="mt-1 text-xs text-zinc-400">Running hours, preventive maintenance, kalibrasi, dan penggantian sparepart.</p></div><div class="grid gap-4 sm:grid-cols-2">${field('Mesin','Machine','text','Contoh: Printer A',true)}${selectField('Log aktivitas','Activity',['Log RH','PM','Calibration / Sparepart change','Bed leveling','Flow calibration','Belt tension','Bersihkan PEI plate','Pelumasan axis','Ganti nozzle','Ganti PTFE tube','Ganti hotend'])}${field('Operator','Operator','text','Nama operator',true)}${field('Durasi (menit)','Duration_Minutes','number','0',true)}${field('Running hours (jam)','Running_Hours','number','0')}${selectField('Status','Status',['Completed','In Progress','Needs Attention'])}<div class="sm:col-span-2">${field('Catatan','Notes','text','Temuan / tindakan / sparepart')}</div></div><button class="btn-primary mt-5 w-full" type="submit"><i data-lucide="wrench"></i>Simpan machine log</button></form>` : '';
+    const backupControls = STATE.adminPin ? `<div class="flex flex-wrap gap-2"><button class="btn-secondary" data-export-db type="button">Export backup JSON</button><label class="btn-secondary cursor-pointer">Import backup JSON<input id="importDbFile" type="file" accept=".json,application/json" class="hidden"></label></div>` : '';
+    const materialOptions = Array.from(new Set(orders.map(row => row.Material).filter(Boolean)));
+    const colorOptions = Array.from(new Set(orders.map(row => row.Color).filter(Boolean)));
+    const rhPct = Math.min(100, rhSincePm);
+    return `${pageHeading('Operations & maintenance', 'Production Execution & O&M', 'Pantau kualitas cetak, ketepatan produksi, antrean batch, dan kesiapan mesin.', backupControls)}
+      <div class="mb-5 grid gap-4 sm:grid-cols-2">${metric('Print Success Rate', `${printRate.toFixed(1)}%`, `${successWeight.toFixed(0)} g sukses · ${wasteWeight.toFixed(0)} g waste · ${wasteRate >= 8 ? 'Peringatan: waste ≥ 8%' : 'Target kualitas 92–95%'}`, 'chart-no-axes-combined')}${metric('On-Time Production', `${onTimeRate.toFixed(0)}%`, `${onTimeJobs.length} job selesai dengan deadline tercatat · target 100%`, 'calendar-check')}</div>
+      <div class="grid gap-5 xl:grid-cols-[1.2fr_.8fr]">
+        <section class="card overflow-hidden" data-animate><div class="border-b border-zinc-100 px-5 py-4"><div class="flex flex-wrap items-center justify-between gap-3"><div><h2 class="font-display font-bold">Production Execution & Batch Queue</h2><p class="mt-1 text-xs text-zinc-400">Alur Print → Post-Processing → QC Passed → Handover ke WarePack</p></div><div class="flex gap-2"><select id="materialFilter" class="field !w-auto !py-2"><option value="">Semua material</option>${materialOptions.map(value => `<option>${esc(value)}</option>`).join('')}</select><select id="colorFilter" class="field !w-auto !py-2"><option value="">Semua warna</option>${colorOptions.map(value => `<option>${esc(value)}</option>`).join('')}</select></div></div></div>${table(['Order','Product','Batch','Due','Berat cetak','Status'], orders.map(row => [row.Order_No,row.Product,`${row.Material || '—'} / ${row.Color || '—'}`,formatDate(row.Due_Date),`${row.Print_Weight_G || '—'} g`,badge(row.Status || 'Queued')]), 'Queue masih kosong.', 'ordersQueue', orders, true)}</section>
+        <section class="card overflow-hidden" data-animate><div class="border-b border-zinc-100 px-5 py-4"><h2 class="font-display font-bold">3D Printer Live Status</h2><p class="mt-1 text-xs text-zinc-400">Drag untuk orbit · scroll untuk zoom</p></div><div class="relative"><canvas id="printerViewport" class="block h-[280px] w-full touch-none"></canvas><div class="absolute bottom-3 left-3 flex items-center gap-2 rounded-full bg-white/90 px-3 py-1.5 text-xs font-bold shadow dark:bg-zinc-900/90"><span class="h-2 w-2 rounded-full ${machineStatus === 'Maintenance Due' ? 'bg-zinc-500' : machineStatus === 'Printing' ? 'bg-zinc-900 dark:bg-zinc-100' : 'bg-zinc-300'}"></span>${machineStatus}</div></div></section>
       </div>
-      <div class="mt-5 grid gap-5 xl:grid-cols-2"><section class="card overflow-hidden"><div class="border-b border-zinc-100 px-5 py-4"><h2 class="font-display font-bold">Print queue</h2></div>${table(['Order','Customer','Product','Qty','Due','Priority','Status'], orders.slice(0, 8).map(row => [row.Order_No,row.Customer,row.Product,row.Quantity,formatDate(row.Due_Date),badge(row.Priority || 'Normal'),badge(row.Status || 'Queued')]), 'Queue masih kosong.')}</section><section class="card overflow-hidden"><div class="border-b border-zinc-100 px-5 py-4"><h2 class="font-display font-bold">Recent machine activity</h2></div>${table(['Machine','Activity','Operator','Duration','Status'], logs.slice(0, 8).map(row => [row.Machine,row.Activity,row.Operator,`${row.Duration_Minutes || 0} min`,badge(row.Status || 'Logged')]), 'Belum ada aktivitas mesin.')}</section></div>`;
+      <div class="mt-5 grid gap-5 xl:grid-cols-[.8fr_1.2fr]">
+        <section class="card p-5" data-animate><div class="mb-3 flex items-start justify-between"><div><h2 class="font-display font-bold">Machine & PM Log</h2><p class="mt-1 text-xs text-zinc-400">${totalRh.toFixed(1)} jam running · ${rhSincePm.toFixed(1)} / 100 jam sejak PM</p></div><span class="text-xs font-bold">${rhPct.toFixed(0)}%</span></div><div class="h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"><div class="h-full rounded-full bg-zinc-700 dark:bg-zinc-200" style="width:${rhPct}%"></div></div><div class="mt-5">${table(['Machine','Aktivitas','Operator','RH','Status'], logs.slice(0, 8).map(row => [row.Machine,row.Activity,row.Operator,`${row.Running_Hours || 0} h`,badge(row.Status || 'Logged')]), 'Belum ada aktivitas mesin.', 'machineLog', logs.slice(0, 8))}</div></section>
+        ${forms || '<section class="card p-5 text-sm text-zinc-500" data-animate>Admin Unlock untuk mencatat production job dan machine/PM log.</section>'}
+      </div>`;
   }
 
   function renderWarepack() {
@@ -269,7 +300,7 @@
     return `${pageHeading('Warehouse & packaging', 'Stok & Kitting', 'Pantau material, lokasi penyimpanan, dan batas minimum stok.') }
       <div class="grid gap-5 ${STATE.adminPin ? 'xl:grid-cols-[.8fr_1.2fr]' : ''}">
         ${form}
-        <section class="card overflow-hidden"><div class="flex items-center justify-between border-b border-zinc-100 px-5 py-4"><div><h2 class="font-display text-base font-bold">Inventory & kitting</h2><p class="mt-1 text-xs text-zinc-400">${STATE.data.inventory.length} item inventaris</p></div><span class="rounded-full bg-zinc-100 px-3 py-1 text-xs font-bold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">${STATE.data.inventory.filter(row => Number(row.Stock || 0) <= Number(row.Min_Stock || 0)).length} low stock</span></div>${table(['SKU','Item','Category','Stock','Min.','Location'], STATE.data.inventory.slice().reverse().map(row => [row.SKU,row.Item,row.Category,`${row.Stock || 0} ${row.Unit || ''}`,row.Min_Stock || 0,row.Location || '—']), 'Belum ada data inventaris.')}</section>
+        <section class="card overflow-hidden"><div class="flex items-center justify-between border-b border-zinc-100 px-5 py-4"><div><h2 class="font-display text-base font-bold">Inventory & kitting</h2><p class="mt-1 text-xs text-zinc-400">${STATE.data.inventory.length} item inventaris</p></div><span class="rounded-full bg-zinc-100 px-3 py-1 text-xs font-bold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">${STATE.data.inventory.filter(row => Number(row.Stock || 0) <= Number(row.Min_Stock || 0)).length} low stock</span></div>${table(['SKU','Item','Category','Stock','Min.','Location'], STATE.data.inventory.slice().reverse().map(row => [row.SKU,row.Item,row.Category,`${row.Stock || 0} ${row.Unit || ''}`,row.Min_Stock || 0,row.Location || '—']), 'Belum ada data inventaris.', 'inventory', STATE.data.inventory.slice().reverse())}</section>
       </div>`;
   }
 
@@ -278,7 +309,7 @@
     return `${pageHeading('Content production', 'Content & NDA', 'Jadwalkan kebutuhan konten dan lacak kesiapan dokumen NDA.') }
       <div class="grid gap-5 ${STATE.adminPin ? 'xl:grid-cols-[.8fr_1.2fr]' : ''}">
         ${form}
-        <section class="card overflow-hidden"><div class="border-b border-zinc-100 px-5 py-4"><h2 class="font-display text-base font-bold">Content pipeline</h2><p class="mt-1 text-xs text-zinc-400">${STATE.data.contentPipeline.length} item dalam pipeline</p></div>${table(['Title','Channel','Type','Owner','Shoot date','Status','NDA'], STATE.data.contentPipeline.slice().reverse().map(row => [row.Title,row.Channel,row.Content_Type,row.Owner,formatDate(row.Shoot_Date),badge(row.Status || 'Planned'),badge(row.NDA_Status || 'Pending')]), 'Belum ada jadwal konten.')}</section>
+        <section class="card overflow-hidden"><div class="border-b border-zinc-100 px-5 py-4"><h2 class="font-display text-base font-bold">Content pipeline</h2><p class="mt-1 text-xs text-zinc-400">${STATE.data.contentPipeline.length} item dalam pipeline</p></div>${table(['Title','Channel','Type','Owner','Shoot date','Status','NDA'], STATE.data.contentPipeline.slice().reverse().map(row => [row.Title,row.Channel,row.Content_Type,row.Owner,formatDate(row.Shoot_Date),badge(row.Status || 'Planned'),badge(row.NDA_Status || 'Pending')]), 'Belum ada jadwal konten.', 'contentPipeline', STATE.data.contentPipeline.slice().reverse())}</section>
       </div>`;
   }
 
@@ -288,12 +319,31 @@
   function selectField(label, name, options) {
     return `<label><span class="field-label">${label}</span><select class="field" name="${name}" required>${options.map(value => `<option value="${esc(value)}">${esc(value)}</option>`).join('')}</select></label>`;
   }
-  function table(headers, rows, empty) {
-    return `<div class="table-wrap"><table class="data-table"><thead><tr>${headers.map(header => `<th>${esc(header)}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map(row => `<tr>${row.map(value => {
-      if (value === null || value === undefined || value === '') return '<td><span class="text-zinc-300">—</span></td>';
-      const content = value && typeof value === 'object' && value.html ? value.html : esc(value);
-      return `<td>${content}</td>`;
-    }).join('')}</tr>`).join('') : `<tr><td colspan="${headers.length}" class="!py-9 text-center !text-zinc-400">${esc(empty)}</td></tr>`}</tbody></table></div>`;
+  function table(headers, rows, empty, collection, records, workflow) {
+    const canEdit = Boolean(STATE.adminPin && collection);
+    const actionHeader = canEdit ? '<th>Aksi</th>' : '';
+    const body = rows.length ? rows.map((row, rowIndex) => {
+      const record = records && records[rowIndex];
+      const material = record && record.Material ? `data-material="${esc(record.Material)}"` : '';
+      const color = record && record.Color ? `data-color="${esc(record.Color)}"` : '';
+      const cells = row.map(value => {
+        if (value === null || value === undefined || value === '') return '<td><span class="text-zinc-300">—</span></td>';
+        const content = value && typeof value === 'object' && value.html ? value.html : esc(value);
+        return `<td>${content}</td>`;
+      }).join('');
+      let actions = '';
+      if (canEdit && record) {
+        const nextStatus = workflow ? nextProductionStatus(record.Status || 'Queued') : '';
+        actions = `<td class="space-x-1">${workflow && nextStatus ? `<button type="button" class="table-action" data-advance="${esc(record.ID)}" data-next-status="${esc(nextStatus)}">Lanjutkan: ${esc(nextStatus)}</button>` : ''}<button type="button" class="table-action" data-edit="${esc(record.ID)}" data-collection="${esc(collection)}">Edit</button><button type="button" class="table-action text-zinc-500" data-delete="${esc(record.ID)}" data-collection="${esc(collection)}">Hapus</button></td>`;
+      }
+      return `<tr ${material} ${color}>${cells}${canEdit ? actions || '<td></td>' : ''}</tr>`;
+    }).join('') : `<tr><td colspan="${headers.length + (canEdit ? 1 : 0)}" class="!py-9 text-center !text-zinc-400">${esc(empty)}</td></tr>`;
+    return `<div class="table-wrap"><table class="data-table"><thead><tr>${headers.map(header => `<th>${esc(header)}</th>`).join('')}${actionHeader}</tr></thead><tbody>${body}</tbody></table></div>`;
+  }
+  function nextProductionStatus(status) {
+    const stages = ['Queued', 'Print', 'Post-Processing', 'QC Passed', 'Handover ke WarePack'];
+    const index = stages.indexOf(status);
+    return index >= 0 && index < stages.length - 1 ? stages[index + 1] : '';
   }
   function badge(value) {
     const text = esc(value);
@@ -339,6 +389,10 @@
         if (payload.Stock !== undefined) payload.Stock = Number(payload.Stock);
         if (payload.Min_Stock !== undefined) payload.Min_Stock = Number(payload.Min_Stock || 0);
         if (payload.Duration_Minutes !== undefined) payload.Duration_Minutes = Number(payload.Duration_Minutes);
+        if (payload.Running_Hours !== undefined) payload.Running_Hours = Number(payload.Running_Hours || 0);
+        ['Print_Weight_G', 'Success_Weight_G', 'Waste_Weight_G'].forEach(key => {
+          if (payload[key] !== undefined) payload[key] = Number(payload[key] || 0);
+        });
         if (forms[id].method === 'saveOrder') {
           payload.Status = 'Queued';
         }
@@ -351,5 +405,116 @@
       renderNavigation();
       renderPage();
     }));
+    document.querySelectorAll('[data-edit]').forEach(button => button.addEventListener('click', () => openRecordEditor(button.dataset.collection, button.dataset.edit)));
+    document.querySelectorAll('[data-delete]').forEach(button => button.addEventListener('click', () => {
+      if (window.confirm('Hapus data ini secara permanen?')) runServer('deleteRecord', { collection: button.dataset.collection, id: button.dataset.delete });
+    }));
+    document.querySelectorAll('[data-advance]').forEach(button => button.addEventListener('click', () => {
+      runServer('advanceProductionStatus', { id: button.dataset.advance, nextStatus: button.dataset.nextStatus });
+    }));
+    [$('#materialFilter'), $('#colorFilter')].filter(Boolean).forEach(filter => filter.addEventListener('change', filterBatchRows));
+    const exportButton = $('[data-export-db]');
+    if (exportButton) exportButton.addEventListener('click', exportBackup);
+    const importInput = $('#importDbFile');
+    if (importInput) importInput.addEventListener('change', importBackup);
+  }
+
+  function filterBatchRows() {
+    const material = ($('#materialFilter') || {}).value || '';
+    const color = ($('#colorFilter') || {}).value || '';
+    document.querySelectorAll('.data-table tbody tr[data-material], .data-table tbody tr[data-color]').forEach(row => {
+      row.hidden = Boolean((material && row.dataset.material !== material) || (color && row.dataset.color !== color));
+    });
+  }
+
+  function openRecordEditor(collection, id) {
+    const lists = {
+      masterConfig: STATE.data.config, bomCatalog: STATE.data.boms, ordersQueue: STATE.data.orders,
+      machineLog: STATE.data.machineLogs, inventory: STATE.data.inventory, contentPipeline: STATE.data.contentPipeline
+    };
+    const record = (lists[collection] || []).find(item => String(item.ID) === String(id));
+    if (!record) return showToast('Data tidak ditemukan.', 'error');
+    const hidden = ['ID', 'Created_At', 'Updated_At', 'Logged_At', 'Completed_At'];
+    const form = $('#recordEditorForm');
+    form.dataset.collection = collection;
+    form.dataset.id = id;
+    $('#recordEditorTitle').textContent = 'Edit ' + collection;
+    $('#recordEditorFields').innerHTML = Object.keys(record).filter(key => !hidden.includes(key)).map(key => {
+      const value = record[key];
+      const qcLabels = {
+        QC_Support_Brim: 'Lepas support / brim',
+        QC_Stringing: 'Cek stringing',
+        QC_Sub_Assembly: 'Sub-assembly',
+        QC_Physical: 'Inspeksi fisik'
+      };
+      const label = qcLabels[key] || key.replace(/_/g, ' ');
+      if (key.indexOf('QC_') === 0) {
+        return `<label class="flex items-center gap-2 text-sm font-medium"><input type="checkbox" name="${esc(key)}" ${value === true || String(value).toLowerCase() === 'true' ? 'checked' : ''}>${esc(label)}</label>`;
+      }
+      const type = typeof value === 'number' || /Quantity|Cost|Stock|Weight|Hours|Minutes|_g$/i.test(key) ? 'number' : /_Date$/.test(key) ? 'date' : 'text';
+      const inputValue = type === 'date' && value ? String(value).slice(0, 10) : value;
+      return `<label><span class="field-label">${esc(label)}</span><input class="field" name="${esc(key)}" type="${type}" value="${esc(inputValue)}" ${type === 'number' ? 'step="any"' : ''}></label>`;
+    }).join('');
+    $('#recordModal').classList.remove('hidden');
+    $('#recordModal').classList.add('flex');
+    icons();
+  }
+
+  function closeRecordModal() {
+    $('#recordModal').classList.add('hidden');
+    $('#recordModal').classList.remove('flex');
+  }
+
+  function onRecordEditSubmit(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const updates = Object.fromEntries(new FormData(form).entries());
+    form.querySelectorAll('input[type="checkbox"]').forEach(input => { updates[input.name] = input.checked; });
+    Object.keys(updates).forEach(key => {
+      if (updates[key] !== '' && typeof updates[key] === 'string' && /Quantity|Cost|Stock|Weight|Hours|Minutes|_g$/i.test(key) && !Number.isNaN(Number(updates[key]))) updates[key] = Number(updates[key]);
+    });
+    closeRecordModal();
+    runServer('updateRecord', { collection: form.dataset.collection, id: form.dataset.id, updates });
+  }
+
+  function exportBackup() {
+    if (!STATE.adminPin) return showToast('Admin Unlock diperlukan.', 'error');
+    showLoading(true);
+    google.script.run.withSuccessHandler(json => {
+      showLoading(false);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+      link.download = 'pabrikin-core-ops-backup.json';
+      link.click();
+      URL.revokeObjectURL(link.href);
+      showToast('Backup JSON berhasil diunduh.', 'success');
+    }).withFailureHandler(handleFailure).exportDatabaseJSON(STATE.adminPin);
+  }
+
+  function importBackup(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    if (!window.confirm('Restore akan mengganti seluruh data saat ini. Lanjutkan?')) { event.target.value = ''; return; }
+    const reader = new FileReader();
+    reader.onload = () => runServer('importDatabaseJSON', String(reader.result));
+    reader.onerror = () => showToast('File backup tidak dapat dibaca.', 'error');
+    reader.readAsText(file);
+  }
+
+  function initOperationsViewport() {
+    const rhSincePm = getRunningHoursSincePm();
+    const status = rhSincePm >= 100 ? 'Maintenance Due' : STATE.data.orders.some(row => row.Status === 'Print') ? 'Printing' : 'Idle';
+    startPrinterViewport('printerViewport', status);
+  }
+
+  function getRunningHoursSincePm() {
+    const runningByMachine = {};
+    const maintenanceActivity = /^(PM|Preventive Maintenance|Calibration \/ Sparepart change|Bed leveling|Flow calibration|Belt tension|Bersihkan PEI plate|Pelumasan axis|Ganti nozzle|Ganti PTFE tube|Ganti hotend)$/i;
+    STATE.data.machineLogs.slice().sort((a, b) => new Date(a.Logged_At || 0) - new Date(b.Logged_At || 0)).forEach(log => {
+      const machine = String(log.Machine || 'Unknown');
+      if (maintenanceActivity.test(String(log.Activity || ''))) runningByMachine[machine] = 0;
+      else runningByMachine[machine] = (runningByMachine[machine] || 0) + Number(log.Running_Hours || 0);
+    });
+    return Object.keys(runningByMachine).reduce((sum, machine) => sum + runningByMachine[machine], 0);
   }
 </script>
