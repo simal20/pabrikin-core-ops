@@ -1,0 +1,244 @@
+<script>
+  const NAV_ITEMS = [
+    { id: 'command', label: 'Command Center', icon: 'layout-dashboard' },
+    { id: 'rnd', label: 'R&D', subtitle: 'HPP & Custom', icon: 'flask-conical' },
+    { id: 'om', label: 'O&M', subtitle: 'Print Queue & PM', icon: 'settings-2' },
+    { id: 'warepack', label: 'WarePack', subtitle: 'Stok & Kitting', icon: 'boxes' },
+    { id: 'shooting', label: 'Shooting', subtitle: 'Content & NDA', icon: 'clapperboard' }
+  ];
+  const STATE = { page: 'command', data: null };
+  const $ = (selector, root) => (root || document).querySelector(selector);
+  const esc = (value) => String(value === null || value === undefined ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  document.addEventListener('DOMContentLoaded', () => {
+    $('#todayLabel').textContent = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' }).format(new Date());
+    renderNavigation();
+    $('#navigation').addEventListener('click', onNavigationClick);
+    $('#menuToggle').addEventListener('click', toggleSidebar);
+    $('#sidebarScrim').addEventListener('click', closeSidebar);
+    loadInitialData();
+  });
+
+  function renderNavigation() {
+    $('#navigation').innerHTML = NAV_ITEMS.map(item => `
+      <button class="nav-link w-full text-left ${STATE.page === item.id ? 'active' : ''}" data-page="${item.id}">
+        <i data-lucide="${item.icon}"></i><span class="min-w-0"><span class="block">${item.label}</span>${item.subtitle ? `<span class="mt-0.5 block text-[10px] font-medium text-slate-500">${item.subtitle}</span>` : ''}</span>
+      </button>`).join('');
+    icons();
+  }
+
+  function onNavigationClick(event) {
+    const button = event.target.closest('[data-page]');
+    if (!button) return;
+    STATE.page = button.dataset.page;
+    renderNavigation();
+    renderPage();
+    closeSidebar();
+  }
+
+  function toggleSidebar() {
+    $('#sidebar').classList.add('open');
+    $('#sidebarScrim').classList.remove('hidden');
+  }
+  function closeSidebar() {
+    $('#sidebar').classList.remove('open');
+    $('#sidebarScrim').classList.add('hidden');
+  }
+
+  function loadInitialData() {
+    showLoading(true);
+    google.script.run
+      .withSuccessHandler(data => {
+        STATE.data = data;
+        showLoading(false);
+        renderPage();
+      })
+      .withFailureHandler(handleFailure)
+      .getInitialData();
+  }
+
+  function runServer(method, payload, onSuccess) {
+    showLoading(true);
+    let runner = google.script.run
+      .withSuccessHandler(result => {
+        showLoading(false);
+        if (result && result.success === false) {
+          showToast(result.message || 'Data gagal disimpan.', 'error');
+          return;
+        }
+        showToast(result.message || 'Data berhasil disimpan.', 'success');
+        if (onSuccess) onSuccess(result);
+        loadInitialData();
+      })
+      .withFailureHandler(handleFailure);
+    if (payload === undefined) runner[method]();
+    else runner[method](payload);
+  }
+
+  function handleFailure(error) {
+    showLoading(false);
+    const message = error && error.message ? error.message : 'Terjadi kesalahan saat menghubungi server.';
+    showToast(message, 'error');
+  }
+
+  function showLoading(show) {
+    $('#loading').classList.toggle('hidden', !show);
+    $('#loading').classList.toggle('flex', show);
+  }
+
+  function showToast(message, type) {
+    const toast = document.createElement('div');
+    const success = type !== 'error';
+    toast.className = `flex items-start gap-3 rounded-xl border px-4 py-3 shadow-lg ${success ? 'border-emerald-200 bg-white' : 'border-red-200 bg-white'}`;
+    toast.innerHTML = `<i data-lucide="${success ? 'circle-check' : 'circle-alert'}" class="mt-0.5 h-4 w-4 ${success ? 'text-emerald-600' : 'text-red-600'}"></i><p class="flex-1 text-sm font-medium text-slate-700">${esc(message)}</p>`;
+    $('#toastStack').appendChild(toast);
+    icons();
+    window.setTimeout(() => toast.remove(), 4200);
+  }
+
+  function renderPage() {
+    const item = NAV_ITEMS.find(entry => entry.id === STATE.page);
+    $('#breadcrumb').textContent = item ? item.label : 'Command Center';
+    if (!STATE.data) {
+      $('#app').innerHTML = '<div class="card p-8 text-sm text-slate-500">Memuat workspace operasional...</div>';
+      return;
+    }
+    const renderers = { command: renderCommand, rnd: renderRnd, om: renderOm, warepack: renderWarepack, shooting: renderShooting };
+    $('#app').innerHTML = renderers[STATE.page]();
+    bindForms();
+    icons();
+  }
+
+  function pageHeading(eyebrow, title, description, action) {
+    return `<div class="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p class="mb-2 text-[10px] font-bold uppercase tracking-[.2em] text-ember">${eyebrow}</p><h1 class="font-display text-3xl font-bold tracking-tight text-slate-900">${title}</h1><p class="mt-2 max-w-2xl text-sm text-slate-500">${description}</p></div>${action || ''}</div>`;
+  }
+
+  function metric(label, value, note, icon) {
+    return `<div class="card metric-card p-5"><div class="flex items-start justify-between"><div><p class="text-xs font-semibold text-slate-500">${label}</p><p class="mt-3 font-display text-3xl font-bold text-slate-900">${value}</p><p class="mt-1 text-[11px] text-slate-400">${note}</p></div><span class="rounded-lg bg-orange-50 p-2.5 text-ember"><i data-lucide="${icon}" class="h-4 w-4"></i></span></div></div>`;
+  }
+
+  function renderCommand() {
+    const d = STATE.data;
+    const openOrders = d.orders.filter(row => !['done', 'completed', 'complete'].includes(String(row.Status).toLowerCase()));
+    const lowStock = d.inventory.filter(row => Number(row.Stock || 0) <= Number(row.Min_Stock || 0));
+    const activeContent = d.contentPipeline.filter(row => !['published', 'done', 'completed'].includes(String(row.Status).toLowerCase()));
+    return `${pageHeading('Operations overview', 'Command Center', 'Ringkasan aktivitas produksi dan prioritas operasional hari ini.', '<button class="btn-primary" data-refresh><i data-lucide="refresh-cw"></i>Refresh data</button>')}
+      <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">${metric('Open production orders', openOrders.length, 'Order menunggu penyelesaian', 'clipboard-list')}${metric('BOM catalog', d.boms.length, 'Produk terdaftar', 'flask-conical')}${metric('Low stock alerts', lowStock.length, 'Item pada atau di bawah minimum', 'triangle-alert')}${metric('Content in pipeline', activeContent.length, 'Konten belum dipublikasikan', 'clapperboard')}</div>
+      <div class="mt-6 grid gap-5 xl:grid-cols-[1.4fr_1fr]">
+        <section class="card overflow-hidden"><div class="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h2 class="font-display text-base font-bold text-slate-800">Production queue</h2><p class="mt-1 text-xs text-slate-400">Order operasional terbaru</p></div><button class="text-xs font-bold text-ember hover:text-orange-800" data-goto="om">Lihat O&M →</button></div>${table(['Order','Customer','Product','Due date','Status'], openOrders.slice(0, 6).map(row => [row.Order_No, row.Customer, row.Product, formatDate(row.Due_Date), badge(row.Status || 'Queued')]), 'Belum ada order dalam antrean.')}</section>
+        <section class="card overflow-hidden"><div class="border-b border-slate-100 px-5 py-4"><h2 class="font-display text-base font-bold text-slate-800">Attention needed</h2><p class="mt-1 text-xs text-slate-400">Item yang perlu ditindaklanjuti</p></div><div class="divide-y divide-slate-100">${lowStock.slice(0, 4).map(row => `<div class="flex items-center justify-between px-5 py-3"><div><p class="text-sm font-semibold text-slate-700">${esc(row.Item)}</p><p class="text-xs text-slate-400">${esc(row.SKU)} · min. ${esc(row.Min_Stock || 0)} ${esc(row.Unit || '')}</p></div><span class="rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700">${esc(row.Stock || 0)} left</span></div>`).join('') || '<p class="px-5 py-7 text-center text-sm text-slate-400">Semua stok berada di atas batas minimum.</p>'}</div></section>
+      </div>
+      <section class="mt-5 grid gap-4 sm:grid-cols-3">${quickLink('R&D', 'Kelola HPP dan BOM produk', 'flask-conical', 'rnd')}${quickLink('WarePack', 'Perbarui stok dan kitting', 'boxes', 'warepack')}${quickLink('Shooting', 'Atur konten dan status NDA', 'clapperboard', 'shooting')}</section>`;
+  }
+
+  function renderRnd() {
+    return `${pageHeading('Research & development', 'HPP & Custom', 'Bangun katalog Bill of Materials dan pantau estimasi biaya material.') }
+      <div class="grid gap-5 xl:grid-cols-[.8fr_1.2fr]">
+        <form id="bomForm" class="card p-5 sm:p-6"><div class="mb-5"><h2 class="font-display text-lg font-bold">Tambah komponen BOM</h2><p class="mt-1 text-xs text-slate-400">Catat material dan biaya per produk.</p></div>
+          <div class="grid gap-4 sm:grid-cols-2">${field('SKU produk','SKU','text','Contoh: PBR-001',true)}${field('Nama produk','Product','text','Nama produk',true)}${field('Material','Material','text','Nama bahan baku',true)}${field('Kuantitas','Quantity','number','0',true)}${field('Satuan','Unit','text','pcs / meter / kg',true)}${field('Biaya per unit','Unit_Cost','number','0',true)}<div class="sm:col-span-2">${field('Catatan','Notes','text','Opsional')}</div></div>
+          <button class="btn-primary mt-5 w-full" type="submit"><i data-lucide="plus"></i>Simpan komponen BOM</button>
+        </form>
+        <section class="card overflow-hidden"><div class="border-b border-slate-100 px-5 py-4"><h2 class="font-display text-base font-bold">BOM catalog</h2><p class="mt-1 text-xs text-slate-400">${STATE.data.boms.length} komponen tercatat</p></div>${table(['SKU','Product','Material','Qty','Unit cost'], STATE.data.boms.slice().reverse().slice(0, 20).map(row => [row.SKU,row.Product,row.Material,`${row.Quantity || 0} ${row.Unit || ''}`,currency(row.Unit_Cost)]), 'Belum ada komponen BOM.')}</section>
+      </div>`;
+  }
+
+  function renderOm() {
+    const orders = STATE.data.orders.slice().reverse();
+    const logs = STATE.data.machineLogs.slice().reverse();
+    return `${pageHeading('Operations & maintenance', 'Print Queue & PM', 'Kelola antrean order produksi serta catatan aktivitas dan preventive maintenance.') }
+      <div class="grid gap-5 xl:grid-cols-2">
+        <form id="orderForm" class="card p-5 sm:p-6"><div class="mb-5"><h2 class="font-display text-lg font-bold">Masukkan production order</h2><p class="mt-1 text-xs text-slate-400">Tambahkan order ke print queue.</p></div><div class="grid gap-4 sm:grid-cols-2">${field('Nomor order','Order_No','text','PO-2025-001',true)}${field('Customer','Customer','text','Nama customer',true)}${field('Produk','Product','text','Nama produk',true)}${field('Kuantitas','Quantity','number','1',true)}${field('Due date','Due_Date','date','',true)}${selectField('Prioritas','Priority',['Normal','High','Urgent'])}<div class="sm:col-span-2">${field('Catatan','Notes','text','Opsional')}</div></div><button class="btn-primary mt-5 w-full" type="submit"><i data-lucide="list-plus"></i>Tambahkan ke queue</button></form>
+        <form id="machineForm" class="card p-5 sm:p-6"><div class="mb-5"><h2 class="font-display text-lg font-bold">Machine log / PM</h2><p class="mt-1 text-xs text-slate-400">Catat aktivitas produksi atau preventive maintenance.</p></div><div class="grid gap-4 sm:grid-cols-2">${field('Mesin','Machine','text','Contoh: Printer A',true)}${selectField('Aktivitas','Activity',['Preventive Maintenance','Production Run','Repair','Cleaning','Inspection'])}${field('Operator','Operator','text','Nama operator',true)}${field('Durasi (menit)','Duration_Minutes','number','0',true)}${selectField('Status','Status',['Completed','In Progress','Needs Attention'])}<div class="sm:col-span-2">${field('Catatan','Notes','text','Temuan / tindakan')}</div></div><button class="btn-primary mt-5 w-full" type="submit"><i data-lucide="wrench"></i>Simpan machine log</button></form>
+      </div>
+      <div class="mt-5 grid gap-5 xl:grid-cols-2"><section class="card overflow-hidden"><div class="border-b border-slate-100 px-5 py-4"><h2 class="font-display font-bold">Print queue</h2></div>${table(['Order','Customer','Product','Qty','Due','Priority','Status'], orders.slice(0, 8).map(row => [row.Order_No,row.Customer,row.Product,row.Quantity,formatDate(row.Due_Date),badge(row.Priority || 'Normal'),badge(row.Status || 'Queued')]), 'Queue masih kosong.')}</section><section class="card overflow-hidden"><div class="border-b border-slate-100 px-5 py-4"><h2 class="font-display font-bold">Recent machine activity</h2></div>${table(['Machine','Activity','Operator','Duration','Status'], logs.slice(0, 8).map(row => [row.Machine,row.Activity,row.Operator,`${row.Duration_Minutes || 0} min`,badge(row.Status || 'Logged')]), 'Belum ada aktivitas mesin.')}</section></div>`;
+  }
+
+  function renderWarepack() {
+    return `${pageHeading('Warehouse & packaging', 'Stok & Kitting', 'Pantau material, lokasi penyimpanan, dan batas minimum stok.') }
+      <div class="grid gap-5 xl:grid-cols-[.8fr_1.2fr]">
+        <form id="inventoryForm" class="card p-5 sm:p-6"><div class="mb-5"><h2 class="font-display text-lg font-bold">Perbarui stok</h2><p class="mt-1 text-xs text-slate-400">SKU yang sudah ada akan diperbarui; SKU baru akan ditambahkan.</p></div><div class="grid gap-4 sm:grid-cols-2">${field('SKU','SKU','text','MAT-001',true)}${field('Nama item','Item','text','Nama material',true)}${field('Kategori','Category','text','Packaging / Bahan baku')}${field('Satuan','Unit','text','pcs',true)}${field('Jumlah stok','Stock','number','0',true)}${field('Minimum stok','Min_Stock','number','0')}${field('Lokasi','Location','text','Rak / area')}</div><button class="btn-primary mt-5 w-full" type="submit"><i data-lucide="package-check"></i>Simpan stok</button></form>
+        <section class="card overflow-hidden"><div class="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h2 class="font-display text-base font-bold">Inventory & kitting</h2><p class="mt-1 text-xs text-slate-400">${STATE.data.inventory.length} item inventaris</p></div><span class="rounded-full bg-orange-50 px-3 py-1 text-xs font-bold text-ember">${STATE.data.inventory.filter(row => Number(row.Stock || 0) <= Number(row.Min_Stock || 0)).length} low stock</span></div>${table(['SKU','Item','Category','Stock','Min.','Location'], STATE.data.inventory.slice().reverse().map(row => [row.SKU,row.Item,row.Category,`${row.Stock || 0} ${row.Unit || ''}`,row.Min_Stock || 0,row.Location || '—']), 'Belum ada data inventaris.')}</section>
+      </div>`;
+  }
+
+  function renderShooting() {
+    return `${pageHeading('Content production', 'Content & NDA', 'Jadwalkan kebutuhan konten dan lacak kesiapan dokumen NDA.') }
+      <div class="grid gap-5 xl:grid-cols-[.8fr_1.2fr]">
+        <form id="contentForm" class="card p-5 sm:p-6"><div class="mb-5"><h2 class="font-display text-lg font-bold">Tambah content item</h2><p class="mt-1 text-xs text-slate-400">Siapkan brief, jadwal shooting, dan status NDA.</p></div><div class="grid gap-4 sm:grid-cols-2">${field('Judul / brief','Title','text','Nama konten',true)}${selectField('Channel','Channel',['Instagram','TikTok','YouTube','Website','Internal'])}${selectField('Tipe konten','Content_Type',['Product Photo','Product Video','Behind the Scenes','Campaign','Other'])}${field('PIC / owner','Owner','text','Nama PIC',true)}${field('Tanggal shooting','Shoot_Date','date','',true)}${selectField('Status','Status',['Planned','In Progress','In Review','Published'])}${selectField('Status NDA','NDA_Status',['Not Required','Pending','Signed'])}<div class="sm:col-span-2">${field('Catatan','Notes','text','Lokasi, talent, atau detail produksi')}</div></div><button class="btn-primary mt-5 w-full" type="submit"><i data-lucide="calendar-plus"></i>Simpan content item</button></form>
+        <section class="card overflow-hidden"><div class="border-b border-slate-100 px-5 py-4"><h2 class="font-display text-base font-bold">Content pipeline</h2><p class="mt-1 text-xs text-slate-400">${STATE.data.contentPipeline.length} item dalam pipeline</p></div>${table(['Title','Channel','Type','Owner','Shoot date','Status','NDA'], STATE.data.contentPipeline.slice().reverse().map(row => [row.Title,row.Channel,row.Content_Type,row.Owner,formatDate(row.Shoot_Date),badge(row.Status || 'Planned'),badge(row.NDA_Status || 'Pending')]), 'Belum ada jadwal konten.')}</section>
+      </div>`;
+  }
+
+  function field(label, name, type, placeholder, required) {
+    return `<label><span class="field-label">${label}${required ? ' <span class="text-ember">*</span>' : ''}</span><input class="field" name="${name}" type="${type}" placeholder="${esc(placeholder || '')}" ${required ? 'required' : ''} ${type === 'number' ? 'min="0" step="any"' : ''}></label>`;
+  }
+  function selectField(label, name, options) {
+    return `<label><span class="field-label">${label}</span><select class="field" name="${name}" required>${options.map(value => `<option value="${esc(value)}">${esc(value)}</option>`).join('')}</select></label>`;
+  }
+  function table(headers, rows, empty) {
+    return `<div class="table-wrap"><table class="data-table"><thead><tr>${headers.map(header => `<th>${esc(header)}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map(row => `<tr>${row.map(value => {
+      if (value === null || value === undefined || value === '') return '<td><span class="text-slate-300">—</span></td>';
+      const content = value && typeof value === 'object' && value.html ? value.html : esc(value);
+      return `<td>${content}</td>`;
+    }).join('')}</tr>`).join('') : `<tr><td colspan="${headers.length}" class="!py-9 text-center !text-slate-400">${esc(empty)}</td></tr>`}</tbody></table></div>`;
+  }
+  function badge(value) {
+    const text = esc(value);
+    const lower = String(value).toLowerCase();
+    const tone = ['urgent','high','pending','needs attention','not signed'].some(token => lower.includes(token)) ? 'bg-red-50 text-red-700' :
+      ['completed','complete','published','signed'].some(token => lower.includes(token)) ? 'bg-emerald-50 text-emerald-700' :
+        'bg-slate-100 text-slate-600';
+    return { html: `<span class="inline-flex rounded-full px-2.5 py-1 text-[10px] font-bold ${tone}">${text}</span>` };
+  }
+  function quickLink(title, detail, icon, page) {
+    return `<button data-goto="${page}" class="card flex items-center gap-4 p-4 text-left transition hover:-translate-y-0.5 hover:border-orange-200 hover:shadow-md"><span class="rounded-xl bg-orange-50 p-3 text-ember"><i data-lucide="${icon}" class="h-5 w-5"></i></span><span><span class="block text-sm font-bold text-slate-800">${title}</span><span class="mt-1 block text-xs text-slate-400">${detail}</span></span><i data-lucide="arrow-up-right" class="ml-auto h-4 w-4 text-slate-400"></i></button>`;
+  }
+  function currency(value) {
+    if (value === '' || value === null || value === undefined) return '—';
+    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(value) || 0);
+  }
+  function formatDate(value) {
+    if (!value) return '—';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? esc(value) : new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }).format(date);
+  }
+  function icons() {
+    if (window.lucide) window.lucide.createIcons();
+  }
+
+  function bindForms() {
+    const forms = {
+      bomForm: { method: 'saveBOM', page: 'rnd' },
+      orderForm: { method: 'saveOrder', page: 'om' },
+      machineForm: { method: 'logMachineActivity', page: 'om' },
+      inventoryForm: { method: 'updateInventoryStock', page: 'warepack' },
+      contentForm: { method: 'saveContentItem', page: 'shooting' }
+    };
+    Object.keys(forms).forEach(id => {
+      const form = $('#' + id);
+      if (!form) return;
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+        const payload = Object.fromEntries(new FormData(form).entries());
+        if (payload.Quantity !== undefined) payload.Quantity = Number(payload.Quantity);
+        if (payload.Unit_Cost !== undefined) payload.Unit_Cost = Number(payload.Unit_Cost);
+        if (payload.Stock !== undefined) payload.Stock = Number(payload.Stock);
+        if (payload.Min_Stock !== undefined) payload.Min_Stock = Number(payload.Min_Stock || 0);
+        if (payload.Duration_Minutes !== undefined) payload.Duration_Minutes = Number(payload.Duration_Minutes);
+        if (forms[id].method === 'saveOrder') {
+          payload.Status = 'Queued';
+        }
+        runServer(forms[id].method, payload);
+      });
+    });
+    document.querySelectorAll('[data-refresh]').forEach(button => button.addEventListener('click', loadInitialData));
+    document.querySelectorAll('[data-goto]').forEach(button => button.addEventListener('click', () => {
+      STATE.page = button.dataset.goto;
+      renderNavigation();
+      renderPage();
+    }));
+  }
+</script>

@@ -1,0 +1,28 @@
+<style>
+  :root { --ember: #C2410C; }
+  body { font-family: 'DM Sans', ui-sans-serif, system-ui, sans-serif; }
+  .font-display { font-family: 'Space Grotesk', sans-serif; }
+  .nav-link { display:flex; align-items:center; gap:.75rem; border-radius:.65rem; padding:.7rem .8rem; color:#94a3b8; font-size:.84rem; font-weight:600; transition:all .15s ease; }
+  .nav-link:hover { color:#f8fafc; background:rgba(255,255,255,.06); }
+  .nav-link.active { background:rgba(194,65,12,.18); color:#fdba74; box-shadow:inset 2px 0 #C2410C; }
+  .nav-link i { width:17px; height:17px; }
+  .card { border:1px solid #e2e8f0; border-radius:1rem; background:#fff; box-shadow:0 1px 2px rgba(15,23,42,.025); }
+  .field { width:100%; border:1px solid #cbd5e1; border-radius:.6rem; padding:.62rem .75rem; color:#1e293b; background:white; outline:none; font-size:.84rem; transition:border .15s,box-shadow .15s; }
+  .field:focus { border-color:#C2410C; box-shadow:0 0 0 3px rgba(194,65,12,.12); }
+  .field::placeholder { color:#94a3b8; }
+  .field-label { display:block; margin-bottom:.4rem; color:#475569; font-size:.75rem; font-weight:700; }
+  .btn-primary { display:inline-flex; align-items:center; justify-content:center; gap:.5rem; border-radius:.6rem; background:#C2410C; padding:.65rem 1rem; color:#fff; font-size:.82rem; font-weight:700; transition:background .15s,transform .15s; }
+  .btn-primary:hover { background:#9a3412; transform:translateY(-1px); }
+  .btn-primary:disabled { cursor:not-allowed; opacity:.65; transform:none; }
+  .btn-primary i { height:16px; width:16px; }
+  .metric-card { position:relative; overflow:hidden; }
+  .metric-card:after { position:absolute; content:''; width:88px; height:88px; right:-28px; bottom:-38px; border-radius:50%; background:rgba(194,65,12,.06); }
+  .table-wrap { overflow-x:auto; }
+  .data-table { width:100%; border-collapse:collapse; text-align:left; white-space:nowrap; }
+  .data-table th { padding:.75rem 1rem; color:#64748b; font-size:.67rem; text-transform:uppercase; letter-spacing:.08em; background:#f8fafc; }
+  .data-table td { border-top:1px solid #f1f5f9; padding:.8rem 1rem; color:#334155; font-size:.78rem; }
+  .data-table tbody tr:hover { background:#fafafa; }
+  .spinner { width:18px; height:18px; display:inline-block; border:2px solid #fed7aa; border-top-color:#C2410C; border-radius:50%; animation:spin .7s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @media(max-width:767px) { .sidebar.open { transform:translateX(0); } }
+</style>
